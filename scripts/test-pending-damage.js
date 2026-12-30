@@ -1,5 +1,6 @@
 // Run with gjs -m and Mutter's library and typelib paths.
 import Mtk from 'gi://Mtk';
+import { BlurCadence } from '../src/effects/blur/cadence.js';
 import { kawaseDamage, localDamageBounds, redrawClip } from '../src/effects/blur/kawase_damage.js';
 import { getKawaseConfiguration } from '../src/effects/blur/kawase_sampling.js';
 import { coversCapture, queueDamageRedraw } from '../src/render/backdrop/capture_damage.js';
@@ -21,17 +22,16 @@ const { passes } = getKawaseConfiguration(30);
 const clips = [];
 const actor = { queue_redraw_with_clip: clip => clips.push(clip) };
 function paint(target, rect) {
-    const pending = target.pendingDamage;
-    target.pendingDamage = null;
     const local = localDamageBounds([rect], geometry);
     if (!local) {
+        target.pendingDamage = null;
         check(coversCapture([rect], geometry), 'Expected a complete paint');
         return;
     }
-    target.damage = kawaseDamage(local, width, height, passes);
-    if (!pending)
-        target.damage.clip = new Mtk.Rectangle(redrawClip(target.damage.output, 1, width, height));
-    queueDamageRedraw(actor, target, pending, () => clips.push(full), fastKawaseRedraws);
+    const damage = kawaseDamage(local, width, height, passes);
+    if (!target.pendingDamage)
+        damage.clip = new Mtk.Rectangle(redrawClip(damage.output, 1, width, height));
+    queueDamageRedraw(actor, target, damage, () => clips.push(full), fastKawaseRedraws);
 }
 
 // The second strip (x=319) fits exactly in the first halo. A third one
@@ -55,10 +55,16 @@ for (let i = 0; i < 3; i++) {
 const strip = { x: 250, y: 0, width: 14, height };
 let redraws = 0;
 const capture = {
+    cadence: new BlurCadence(),
+    reusableCapture: {},
+    actorGeometry: [],
+    revision: 1,
     targets: new Map([[1, first], [2, second]]),
     get_actor: () => ({ queue_redraw: () => redraws++ }),
 };
 registerBackdrop(capture);
+capture.cadence.decide(capture, false, true, 1000);
+check(capture.cadence.canDefer(capture, 16000), 'Expected the 30 FPS limit before switching');
 for (const target of capture.targets.values()) {
     target.valid = true;
     paint(target, strip);
@@ -67,6 +73,7 @@ for (const target of capture.targets.values()) {
 setFastKawaseRedraws(true);
 setFastKawaseRedraws(true);
 check(redraws === 1, 'Switching modes should redraw each backdrop once');
+check(!capture.cadence.canDefer(capture, 16000), 'Switching modes deferred the repair');
 for (const target of capture.targets.values())
     check(!target.pendingDamage && !target.valid, 'Mode switch kept a stale view');
 

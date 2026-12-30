@@ -23,6 +23,12 @@ export const KEYS = [
             { type: Type.PIPELINES, name: "pipelines" },
             { type: Type.B, name: "debug" },
             { type: Type.B, name: "power-saver" },
+            { type: Type.S, name: "dynamic-kawase-mode" },
+            { type: Type.B, name: "dynamic-kawase-limit" },
+            { type: Type.B, name: "dynamic-kawase-capture" },
+            { type: Type.B, name: "dynamic-kawase-cache" },
+            { type: Type.B, name: "dynamic-kawase-damage" },
+            { type: Type.B, name: "dynamic-kawase-stats" },
             { type: Type.B, name: "fast-kawase-redraws" },
         ]
     },

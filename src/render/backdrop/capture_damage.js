@@ -255,12 +255,13 @@ export function coversCapture(rectangles, geometry) {
 
 // An exact match can hide new damage at the edge of our clip. Only the
 // experimental fast mode skips the full redraw that repairs those edges.
-export function queueDamageRedraw(actor, target, pending, redrawBackdrop, fast = false) {
-    if (pending) {
+export function queueDamageRedraw(actor, target, damage, redrawBackdrop, fast = false) {
+    if (target.pendingDamage) {
+        target.pendingDamage = null;
         if (!fast)
             redrawBackdrop(actor);
         return;
     }
-    target.pendingDamage = target.damage;
-    actor.queue_redraw_with_clip(target.damage.clip);
+    target.pendingDamage = damage;
+    actor.queue_redraw_with_clip(damage.clip);
 }

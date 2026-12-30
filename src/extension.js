@@ -26,6 +26,7 @@ import { enable_system_style, disable_system_style } from './conveniences/style.
 import { track_painted_views } from './render/backdrop/painted_view.js';
 import { SharedBackgrounds } from './render/static_blur/shared_backgrounds.js';
 import { clear_snippets } from './render/shader/snippet_cache.js';
+import { startBenchmark, stopBenchmark } from './effects/blur/benchmark.js';
 
 
 /// The main extension class, created when the GNOME Shell is loaded.
@@ -44,6 +45,7 @@ export default class BlurMyShell extends Extension {
         this._log("enabling extension...");
 
         this._connection = new Connections;
+        startBenchmark(gsettings, this._connection);
         this._connections = [this._connection];
         this._startup_complete_id = 0;
         this._popup_idle_id = 0;
@@ -115,6 +117,7 @@ export default class BlurMyShell extends Extension {
     /// `this._on_session_mode_changed` might be called multiple times while in the user session
     /// mode, typically when going back from simple lockscreen and not sleep mode).
     disable() {
+        stopBenchmark();
         if (this._popup_idle_id) {
             GLib.source_remove(this._popup_idle_id);
             this._popup_idle_id = 0;

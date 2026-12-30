@@ -4,13 +4,14 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Mtk from 'gi://Mtk';
 import St from 'gi://St';
-import { coversFractionalHalo, kawaseDamage, localDamageBounds, redrawClip } from '../../effects/blur/kawase_damage.js';
 import { DelayedRelease } from '../delayed_release.js';
 import { BackdropOutputEffect } from './output.js';
 import { drawBackdropMesh, ensureBackdropMeshSource, getBackdropMesh } from './deformation.js';
 import { captureRectangles, coversCapture, queueDamageRedraw } from './capture_damage.js';
+import { limitCapture, partialEnabled, stats } from '../../effects/blur/benchmark.js';
+import { coversFractionalHalo, localDamageBounds, kawaseDamage, redrawClip } from '../../effects/blur/kawase_damage.js';
 import { fastKawaseRedraws, registerBackdrop, unregisterBackdrop, queueBackdropRedraw } from './damage.js';
-import { get_painted_view, get_view_framebuffer, get_view_paint } from './painted_view.js';
+import { get_painted_view, get_view_framebuffer, get_view_paint, get_view_paint_time } from './painted_view.js';
 import { get_snippet } from '../shader/snippet_cache.js';
 import {
     getTextureCapacity,
@@ -155,6 +156,10 @@ export const BackdropCaptureEffect = GObject.registerClass({
         this.clonesPainted = 0;
         this.viewDestroyIds = new Map();
         this.actorGeometry = null;
+        this.revision = 0;
+        this.reusableCapture = null;
+        this.cadence = null;
+        this.deferred = false;
         this.output = new St.Widget();
         this.output.add_constraint(new Clutter.BindConstraint({
             source: contentActor,
@@ -192,6 +197,7 @@ export const BackdropCaptureEffect = GObject.registerClass({
         const texture = Cogl.Texture2D.new_with_size(context, textureWidth, textureHeight);
         texture.set_components(Cogl.TextureComponents.RGBA);
         texture.allocate();
+        stats?.allocate(textureWidth, textureHeight);
 
         const framebuffer = Cogl.Offscreen.new_with_texture(texture);
         framebuffer.allocate();
@@ -208,6 +214,7 @@ export const BackdropCaptureEffect = GObject.registerClass({
         pipeline.add_layer_snippet(0, getCaptureSnippet());
 
         this.target = {
+            identity: {},
             texture, framebuffer, pipeline, context,
             width: textureWidth,
             height: textureHeight,
@@ -216,7 +223,6 @@ export const BackdropCaptureEffect = GObject.registerClass({
             region: new TextureRegion(pipeline, CAPTURE_TEXTURE_REGION),
             sourceFramebuffer: view ? sourceFramebuffer : null,
             valid: false,
-            revision: 0,
         };
         this.target.region.update(this.target);
         targets.set(key, this.target);
@@ -244,6 +250,7 @@ export const BackdropCaptureEffect = GObject.registerClass({
     }
 
     releaseView(view) {
+        this.sharedViews = null;
         if (this.target && [this.targets.get(view), ...this.cloneTargets.get(view)?.values() ?? []]
             .includes(this.target))
             this.target = null;
@@ -266,11 +273,20 @@ export const BackdropCaptureEffect = GObject.registerClass({
         this.get_actor()?.queue_redraw();
     }
 
+    invalidateGeometry() {
+        this.actorGeometry = null;
+        this.reusableCapture = null;
+        this.damage = null;
+    }
+
     planDamage(actor, view, rectangles, geometry, rect) {
-        const { width, height } = geometry;
+        const { width, height, copyWidth, copyHeight } = geometry;
         const scale = view.get_scale();
+        if (width !== copyWidth || height !== copyHeight
+            || this.target.needsFullCapture || !actor.queue_redraw_with_clip)
+            return null;
         const pending = this.target.pendingDamage;
-        if (!actor.queue_redraw_with_clip || (pending && pending.scale !== scale))
+        if (pending && pending.scale !== scale)
             return null;
         const [x, y, , right, top, , left, bottom] = this.actorGeometry;
         if (Math.abs(right - x - actor.width) > PIXEL_EPSILON
@@ -299,8 +315,8 @@ export const BackdropCaptureEffect = GObject.registerClass({
                 }))
                 return null;
         }
-        const passes = this.target.blurPasses;
-        const damage = kawaseDamage(rect, width, height, passes);
+        const { partialPasses, outputLevel } = this.cadence;
+        const damage = kawaseDamage(rect, width, height, partialPasses, outputLevel);
         const out = damage.output;
         if (out.width * out.height >= width * height * 0.75)
             return null;
@@ -320,6 +336,7 @@ export const BackdropCaptureEffect = GObject.registerClass({
 
         const source = ensureBackdropMeshSource(this.target, bounds);
         const { rectangles, overlaps } = captureRectangles(paintContext, view, bounds);
+        stats?.capture(rectangles);
         for (const rect of rectangles) {
             blitFramebuffer(framebuffer, source.framebuffer, rect.x, rect.y,
                 rect.x - bounds.sourceX, rect.y - bounds.sourceY, rect.width, rect.height);
@@ -340,6 +357,10 @@ export const BackdropCaptureEffect = GObject.registerClass({
 
     vfunc_paint_node(node, paintContext) {
         const actor = this.get_actor();
+        this.reusableCapture = null;
+        this.sharedViews = null;
+        this.deferred = false;
+        this.damage = null;
         let sourceFramebuffer = get_view_framebuffer(paintContext);
         if (!sourceFramebuffer) {
             // like a screenshot taken while another extension copies the surface every frame
@@ -408,13 +429,10 @@ export const BackdropCaptureEffect = GObject.registerClass({
 
         const previous = this.target.geometry;
         this.target.geometry = geometry;
-        this.target.damage = null;
         this.target.inClone = inClone;
-        this.target.lastUsed = GLib.get_monotonic_time();
+        this.target.lastUsed = get_view_paint_time();
         if (mesh) {
             this.target.pendingDamage = null;
-            this.target.revision++;
-            this.target.blurPasses = 0;
             this.captureDeformedBackdrop(paintContext, view, sourceFramebuffer, mesh, geometry);
             node.add_child(new Clutter.ActorNode(actor, -1));
             return;
@@ -424,23 +442,44 @@ export const BackdropCaptureEffect = GObject.registerClass({
             this.actorGeometry, offscreenCorner, actor.get_resource_scale()
         );
         const { rectangles, overlaps } = captureRectangles(paintContext, view, geometry, origin);
-        const target = this.target;
-        const stable = view && !inClone && target.valid && previous
+        const views = !inClone && this.targets.size > 1 ? this.outputTargets() : null;
+        const singleView = !inClone && (!views || views.length === 1);
+        if (singleView && this.target.valid)
+            this.reusableCapture = this.target.identity;
+
+        const sameRegion = previous && previous.width === geometry.width && previous.height === geometry.height
             && previous.sourceX === geometry.sourceX && previous.sourceY === geometry.sourceY
-            && previous.width === geometry.width && previous.height === geometry.height
-            && previous.copyWidth === geometry.width && previous.copyHeight === geometry.height
-            && geometry.copyWidth === geometry.width && geometry.copyHeight === geometry.height;
-        const pending = target.pendingDamage;
-        if (stable && overlaps && target.blurPasses && rectangles.length) {
+            && previous.destinationX === geometry.destinationX && previous.destinationY === geometry.destinationY
+            && previous.copyWidth === geometry.copyWidth && previous.copyHeight === geometry.copyHeight;
+        const stable = view && overlaps && this.reusableCapture && sameRegion
+            && this.cadence?.geometry === this.actorGeometry && this.cadence?.capture === this.reusableCapture;
+        const pending = this.target.pendingDamage;
+        if (stable && partialEnabled && this.cadence.partialPasses && rectangles.length) {
             const rect = localDamageBounds(rectangles, geometry);
             if (rect)
-                target.damage = this.planDamage(actor, view, rectangles, geometry, rect);
+                this.damage = this.planDamage(actor, view, rectangles, geometry, rect);
+            else if (stats)
+                stats.globalBypasses++;
         }
-        if (!stable || overlaps) {
-            target.revision++;
-            target.blurPasses = 0;
-            target.pendingDamage = null;
+
+        // Only read pixels Mutter has repainted. If a capture is skipped,
+        // ask for the changed region and the surrounding blur on the next paint.
+        if (stable && limitCapture && this.cadence.canDefer(this, this.target.lastUsed)) {
+            this.deferred = true;
+            if (stats)
+                stats.deferredCaptures++;
+            node.add_child(new Clutter.ActorNode(actor, -1));
+            if (this.damage) {
+                this.target.pendingDamage = pending ?? this.damage;
+                actor.queue_redraw_with_clip(this.target.pendingDamage.clip);
+            } else {
+                this.target.needsFullCapture = true;
+                queueBackdropRedraw(actor);
+            }
+            return;
         }
+        stats?.capture(rectangles);
+        let copied = false;
         for (const rect of rectangles) {
             if (rect.width <= 0 || rect.height <= 0)
                 continue;
@@ -453,16 +492,34 @@ export const BackdropCaptureEffect = GObject.registerClass({
                 rect.width,
                 rect.height
             );
+            copied = true;
         }
 
+        if (copied)
+            this.revision++;
         node.add_child(new Clutter.ActorNode(actor, -1));
         const covered = coversCapture(rectangles, geometry);
-        if (covered)
+        if (covered) {
+            this.target.needsFullCapture = false;
             this.target.valid = true;
-        if (target.damage)
-            queueDamageRedraw(actor, target, pending, queueBackdropRedraw, fastKawaseRedraws);
-        else if (view && !covered && (overlaps || !target.valid))
-            queueBackdropRedraw(actor);
+        }
+        // One view can reuse a clipped capture. Crossing displays needs
+        // every contributing view to refresh its own part of the backdrop.
+        if (singleView && this.target.valid)
+            this.reusableCapture = this.target.identity;
+        // Keep copying both inputs even when one output is throttled: its
+        // neighbour may still need fresh pixels from across the seam.
+        else if (view && sameRegion && views?.length > 1
+            && views.every(t => t.valid && t.geometry.copyWidth && t.geometry.copyHeight))
+            this.sharedViews = views;
+        if (this.damage) {
+            queueDamageRedraw(actor, this.target, this.damage, queueBackdropRedraw, fastKawaseRedraws);
+        } else {
+            if (!sameRegion || overlaps || covered)
+                this.target.pendingDamage = null;
+            if (view && !covered && (overlaps || !this.target.valid || this.target.needsFullCapture))
+                queueBackdropRedraw(actor);
+        }
     }
 
     vfunc_set_actor(actor) {
@@ -519,7 +576,7 @@ export const BackdropCaptureEffect = GObject.registerClass({
         this.targets.clear();
         this.cloneTargets.clear();
         this.target = null;
-        this.actorGeometry = null;
+        this.invalidateGeometry();
     }
 
     release() {

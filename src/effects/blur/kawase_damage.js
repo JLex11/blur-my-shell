@@ -67,7 +67,7 @@ function project(rect, fromWidth, fromHeight, width, height, reach) {
     return { x, y, width: right - x, height: bottom - y };
 }
 
-export function kawaseDamage(rect, width, height, passes) {
+export function kawaseDamage(rect, width, height, passes, outputLevel = 1) {
     const down = [];
     const up = [];
     let w = width;
@@ -80,7 +80,7 @@ export function kawaseDamage(rect, width, height, passes) {
         w = nextW;
         h = nextH;
     }
-    for (let i = passes - 1; i >= 1; i--) {
+    for (let i = passes - 1; i >= outputLevel; i--) {
         const nextW = Math.ceil(width / 2 ** i);
         const nextH = Math.ceil(height / 2 ** i);
         rect = project(rect, w, h, nextW, nextH, 1);

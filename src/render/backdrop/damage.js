@@ -11,6 +11,7 @@ export function setFastKawaseRedraws(enabled) {
     // A pending clip belongs to the old policy. Refresh every view once
     // so switching back also repairs any stale edges left by fast mode.
     for (const capture of captures) {
+        capture.cadence?.reset();
         for (const target of capture.targets.values()) {
             target.pendingDamage = null;
             target.valid = false;

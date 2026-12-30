@@ -16,6 +16,8 @@ export const Pipelines = GObject.registerClass({
     InternalChildren: [
         'pipelines_group',
         'add_pipeline',
+        'kawase_mode',
+        'kawase_limit',
         'fast_kawase_redraws'
     ],
 }, class Pipelines extends Adw.PreferencesPage {
@@ -40,6 +42,18 @@ export const Pipelines = GObject.registerClass({
         });
 
         this._add_pipeline.connect('clicked', () => this.create_pipeline());
+        const modes = ['original', 'asymmetric', 'single-pass'];
+        const updateMode = () => {
+            this._kawase_mode.selected = modes.indexOf(preferences.DYNAMIC_KAWASE_MODE);
+        };
+        preferences.DYNAMIC_KAWASE_MODE_changed(updateMode);
+        updateMode();
+        this._kawase_mode.connect('notify::selected', row => {
+            if (row.selected < modes.length && modes[row.selected] !== preferences.DYNAMIC_KAWASE_MODE)
+                preferences.DYNAMIC_KAWASE_MODE = modes[row.selected];
+        });
+        preferences.settings.bind('dynamic-kawase-limit', this._kawase_limit,
+            'active', Gio.SettingsBindFlags.DEFAULT);
         preferences.settings.bind('fast-kawase-redraws', this._fast_kawase_redraws,
             'active', Gio.SettingsBindFlags.DEFAULT);
 

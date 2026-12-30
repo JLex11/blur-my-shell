@@ -28,6 +28,27 @@
       <object class="AdwPreferencesGroup">
         <property name="title" translatable="yes">Advanced</property>
         <child>
+          <object class="AdwComboRow" id="kawase_mode">
+            <property name="title" translatable="yes">Dual Kawase Reconstruction</property>
+            <property name="subtitle" translatable="yes">Applies only to live blur.</property>
+            <property name="model">
+              <object class="GtkStringList">
+                <items>
+                  <item translatable="yes">Original</item>
+                  <item translatable="yes">Asymmetric</item>
+                  <item translatable="yes">Single-pass</item>
+                </items>
+              </object>
+            </property>
+          </object>
+        </child>
+        <child>
+          <object class="AdwSwitchRow" id="kawase_limit">
+            <property name="title" translatable="yes">Limit Dual Kawase Updates to 30 FPS</property>
+            <property name="subtitle" translatable="yes">Reuses the last blurred frame between updates. Moving or resizing a window still updates the blur immediately.</property>
+          </object>
+        </child>
+        <child>
           <object class="AdwSwitchRow" id="fast_kawase_redraws">
             <property name="title" translatable="yes">Fast Kawase Redraws (Experimental)</property>
             <property name="subtitle" translatable="yes">Uses less GPU time when small areas change behind Dual Kawase blur. Blurred edges may look cut off until the next full redraw.</property>
