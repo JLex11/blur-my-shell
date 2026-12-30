@@ -3,6 +3,9 @@ import Mtk from 'gi://Mtk';
 import { kawaseDamage, localDamageBounds, redrawClip } from '../src/effects/blur/kawase_damage.js';
 import { getKawaseConfiguration } from '../src/effects/blur/kawase_sampling.js';
 import { coversCapture, queueDamageRedraw } from '../src/render/backdrop/capture_damage.js';
+import {
+    fastKawaseRedraws, registerBackdrop, setFastKawaseRedraws, unregisterBackdrop,
+} from '../src/render/backdrop/damage.js';
 
 function check(condition, description) {
     if (!condition)
@@ -28,7 +31,7 @@ function paint(target, rect) {
     target.damage = kawaseDamage(local, width, height, passes);
     if (!pending)
         target.damage.clip = new Mtk.Rectangle(redrawClip(target.damage.output, 1, width, height));
-    queueDamageRedraw(actor, target, pending, () => clips.push(full));
+    queueDamageRedraw(actor, target, pending, () => clips.push(full), fastKawaseRedraws);
 }
 
 // The second strip (x=319) fits exactly in the first halo. A third one
@@ -48,3 +51,34 @@ for (let i = 0; i < 3; i++) {
     paint(second, full);
     check(!second.pendingDamage && !clips.length, 'Full damage kept a pending clip');
 }
+
+const strip = { x: 250, y: 0, width: 14, height };
+let redraws = 0;
+const capture = {
+    targets: new Map([[1, first], [2, second]]),
+    get_actor: () => ({ queue_redraw: () => redraws++ }),
+};
+registerBackdrop(capture);
+for (const target of capture.targets.values()) {
+    target.valid = true;
+    paint(target, strip);
+    clips.pop();
+}
+setFastKawaseRedraws(true);
+setFastKawaseRedraws(true);
+check(redraws === 1, 'Switching modes should redraw each backdrop once');
+for (const target of capture.targets.values())
+    check(!target.pendingDamage && !target.valid, 'Mode switch kept a stale view');
+
+paint(first, strip);
+const halo = clips.pop();
+check(halo.width === 154, 'Fast mode skipped the clipped redraw');
+paint(first, halo);
+check(!first.pendingDamage && !clips.length, 'Fast mode queued an extra repair');
+
+setFastKawaseRedraws(false);
+check(redraws === 2, 'Returning to conservative mode should repair stale edges');
+paint(first, strip);
+paint(first, clips.pop());
+check(clips.pop() === full, 'Conservative repair did not resume');
+unregisterBackdrop(capture);

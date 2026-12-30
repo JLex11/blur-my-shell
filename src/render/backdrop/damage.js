@@ -1,6 +1,23 @@
 import { is_allocated } from '../../conveniences/utils.js';
 
 const captures = new Set();
+export let fastKawaseRedraws = false;
+
+export function setFastKawaseRedraws(enabled) {
+    if (fastKawaseRedraws === enabled)
+        return;
+
+    fastKawaseRedraws = enabled;
+    // A pending clip belongs to the old policy. Refresh every view once
+    // so switching back also repairs any stale edges left by fast mode.
+    for (const capture of captures) {
+        for (const target of capture.targets.values()) {
+            target.pendingDamage = null;
+            target.valid = false;
+        }
+        capture.get_actor()?.queue_redraw();
+    }
+}
 
 export function registerBackdrop(capture) {
     captures.add(capture);

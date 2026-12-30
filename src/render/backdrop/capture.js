@@ -9,7 +9,7 @@ import { DelayedRelease } from '../delayed_release.js';
 import { BackdropOutputEffect } from './output.js';
 import { drawBackdropMesh, ensureBackdropMeshSource, getBackdropMesh } from './deformation.js';
 import { captureRectangles, coversCapture, queueDamageRedraw } from './capture_damage.js';
-import { registerBackdrop, unregisterBackdrop, queueBackdropRedraw } from './damage.js';
+import { fastKawaseRedraws, registerBackdrop, unregisterBackdrop, queueBackdropRedraw } from './damage.js';
 import { get_painted_view, get_view_framebuffer, get_view_paint } from './painted_view.js';
 import { get_snippet } from '../shader/snippet_cache.js';
 import {
@@ -460,7 +460,7 @@ export const BackdropCaptureEffect = GObject.registerClass({
         if (covered)
             this.target.valid = true;
         if (target.damage)
-            queueDamageRedraw(actor, target, pending, queueBackdropRedraw);
+            queueDamageRedraw(actor, target, pending, queueBackdropRedraw, fastKawaseRedraws);
         else if (view && !covered && (overlaps || !target.valid))
             queueBackdropRedraw(actor);
     }

@@ -253,12 +253,12 @@ export function coversCapture(rectangles, geometry) {
     return uncovered.is_empty();
 }
 
-// An exact match can hide new damage at the edge of our clip. Keep this
-// paint partial, then cover the whole backdrop once so even changes merged
-// into that last paint have their entire filter footprint on screen.
-export function queueDamageRedraw(actor, target, pending, redrawBackdrop) {
+// An exact match can hide new damage at the edge of our clip. Only the
+// experimental fast mode skips the full redraw that repairs those edges.
+export function queueDamageRedraw(actor, target, pending, redrawBackdrop, fast = false) {
     if (pending) {
-        redrawBackdrop(actor);
+        if (!fast)
+            redrawBackdrop(actor);
         return;
     }
     target.pendingDamage = target.damage;

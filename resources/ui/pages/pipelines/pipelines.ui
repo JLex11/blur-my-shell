@@ -24,5 +24,16 @@
         </property>
       </object>
     </child>
+    <child>
+      <object class="AdwPreferencesGroup">
+        <property name="title" translatable="yes">Advanced</property>
+        <child>
+          <object class="AdwSwitchRow" id="fast_kawase_redraws">
+            <property name="title" translatable="yes">Fast Kawase Redraws (Experimental)</property>
+            <property name="subtitle" translatable="yes">Uses less GPU time when small areas change behind Dual Kawase blur. Blurred edges may look cut off until the next full redraw.</property>
+          </object>
+        </child>
+      </object>
+    </child>
   </template>
 </interface>

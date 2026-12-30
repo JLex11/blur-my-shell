@@ -1,4 +1,5 @@
 import Adw from 'gi://Adw';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import { gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
@@ -14,7 +15,8 @@ export const Pipelines = GObject.registerClass({
     Template: ui_template('pages/pipelines/pipelines.ui'),
     InternalChildren: [
         'pipelines_group',
-        'add_pipeline'
+        'add_pipeline',
+        'fast_kawase_redraws'
     ],
 }, class Pipelines extends Adw.PreferencesPage {
     constructor(preferences, pipelines_manager, window) {
@@ -38,6 +40,8 @@ export const Pipelines = GObject.registerClass({
         });
 
         this._add_pipeline.connect('clicked', () => this.create_pipeline());
+        preferences.settings.bind('fast-kawase-redraws', this._fast_kawase_redraws,
+            'active', Gio.SettingsBindFlags.DEFAULT);
 
         this.pipelines_manager.connect(
             'pipeline-created',

@@ -1,3 +1,5 @@
+import { setFastKawaseRedraws } from '../render/backdrop/damage.js';
+
 const PIPELINE_SETTINGS = ['PIPELINE', 'PIPELINE_AUTO_MODE', 'PIPELINE_LIGHT', 'PIPELINE_DARK'];
 const POPUP_BLUR_SETTINGS = [
     'BLUR_MENUS',
@@ -229,6 +231,9 @@ export function connect_component_settings(extension) {
     ));
 
     connect(settings, 'POWER_SAVER', () => extension._update_power_saver());
+    const updateRedraws = () => setFastKawaseRedraws(settings.FAST_KAWASE_REDRAWS);
+    connect(settings, 'FAST_KAWASE_REDRAWS', updateRedraws);
+    updateRedraws();
 
     connect_toggle(extension, settings.lockscreen, lockscreen, false);
     PIPELINE_SETTINGS.forEach(property =>
